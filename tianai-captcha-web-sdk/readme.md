@@ -11,6 +11,12 @@
 
 
 
+## 支持的验证码类型
+
+`SLIDER`、`ROTATE`、`CONCAT`、`WORD_IMAGE_CLICK`、`ICON_CLICK`、`POW`、`DISABLED`
+
+SDK 收到 `ICON_CLICK` 时会自动复用图片点选组件，标题与字号沿用 `image_click_title` / `image_click_title_size`。
+
 ## 安装
 
 1. 将打包好的`tac`目录放到自己项目中,如果是vue、react等框架，将tac目录放到public目录中、或者放到某个可以访问到地方，比如oss之类的可以被浏览器访问到的地方 （tac下载地址 [https://gitee.com/tianai/tianai-captcha-web-sdk/releases/tag/1.2](https://gitee.com/tianai/tianai-captcha-web-sdk/releases/tag/1.2)）

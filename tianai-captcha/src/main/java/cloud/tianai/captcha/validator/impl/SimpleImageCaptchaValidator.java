@@ -34,6 +34,8 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
 
     /** 默认的容错值. */
     public static float DEFAULT_TOLERANT = 0.02f;
+    /** 浮点换算补偿，避免容差边界点击因浮点误差误判. */
+    private static final float TOLERANCE_EPSILON = 1e-6f;
     /** 验证数据 key. */
     public static final String PERCENTAGE_KEY = "percentage";
     /** 容错值key. */
@@ -57,6 +59,7 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
         CaptchaTypeClassifier.addSliderCaptchaType(CaptchaTypeConstant.ROTATE);
         CaptchaTypeClassifier.addSliderCaptchaType(CaptchaTypeConstant.SLIDER);
         CaptchaTypeClassifier.addClickCaptchaType(CaptchaTypeConstant.WORD_IMAGE_CLICK);
+        CaptchaTypeClassifier.addClickCaptchaType(CaptchaTypeConstant.ICON_CLICK);
         CaptchaTypeClassifier.addPowCaptchaType(CaptchaTypeConstant.POW);
     }
 
@@ -82,8 +85,8 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
             return false;
         }
         // 容错值
-        float maxTolerant = oriPercentage + tolerant;
-        float minTolerant = oriPercentage - tolerant;
+        float maxTolerant = oriPercentage + tolerant + TOLERANCE_EPSILON;
+        float minTolerant = oriPercentage - tolerant - TOLERANCE_EPSILON;
         return newPercentage >= minTolerant && newPercentage <= maxTolerant;
     }
 
@@ -200,10 +203,16 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
 
     @Override
     public ApiResponse<?> valid(ImageCaptchaTrack imageCaptchaTrack, AnyMap imageCaptchaValidData) {
-        // 读容错值
-        Float tolerant = recalculateTolerant(imageCaptchaValidData.getFloat(TOLERANT_KEY, defaultTolerant), imageCaptchaTrack, imageCaptchaValidData);
+        if (imageCaptchaValidData == null) {
+            return ApiResponse.ofMessage(ApiResponseStatusConstant.BASIC_CHECK_FAIL);
+        }
         // 读验证码类型
         String type = imageCaptchaValidData.getString(TYPE_KEY, CaptchaTypeConstant.SLIDER);
+        if (CaptchaTypeClassifier.isClickCaptcha(type) && !isClickTrackValid(imageCaptchaTrack)) {
+            return ApiResponse.ofMessage(ApiResponseStatusConstant.BASIC_CHECK_FAIL);
+        }
+        // 读容错值
+        Float tolerant = recalculateTolerant(imageCaptchaValidData.getFloat(TOLERANT_KEY, defaultTolerant), imageCaptchaTrack, imageCaptchaValidData);
         // 验证前
         // 在验证前必须读取 容错值 和验证码类型
         ApiResponse<?> beforeValid = beforeValid(imageCaptchaTrack, imageCaptchaValidData, tolerant, type);
@@ -221,8 +230,53 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
             return ApiResponse.ofCheckError("没有解析到滑动轨迹");
         }
         // 验证
-        boolean valid = doValid(imageCaptchaTrack, imageCaptchaValidData, tolerant, type);
+        boolean valid;
+        try {
+            valid = doValid(imageCaptchaTrack, imageCaptchaValidData, tolerant, type);
+        } catch (RuntimeException e) {
+            if (CaptchaTypeClassifier.isClickCaptcha(type)) {
+                log.warn("点选验证码校验异常，按基础校验失败处理, type={}", type, e);
+                return ApiResponse.ofMessage(ApiResponseStatusConstant.BASIC_CHECK_FAIL);
+            }
+            throw e;
+        }
         return afterValid(valid, imageCaptchaTrack, imageCaptchaValidData, tolerant, type);
+    }
+
+    /**
+     * 点选类轨迹统一防御：空轨迹、缺失/非法背景尺寸、非法轨迹项、越界或非有限点击坐标均视为无效。
+     */
+    protected boolean isClickTrackValid(ImageCaptchaTrack imageCaptchaTrack) {
+        if (imageCaptchaTrack == null) {
+            return false;
+        }
+        Integer width = imageCaptchaTrack.getBgImageWidth();
+        Integer height = imageCaptchaTrack.getBgImageHeight();
+        if (width == null || width < 1 || height == null || height < 1) {
+            return false;
+        }
+        List<ImageCaptchaTrack.Track> trackList = imageCaptchaTrack.getTrackList();
+        if (CollectionUtils.isEmpty(trackList)) {
+            return false;
+        }
+        for (Object itemObject : trackList) {
+            if (!(itemObject instanceof ImageCaptchaTrack.Track)) {
+                return false;
+            }
+            ImageCaptchaTrack.Track item = (ImageCaptchaTrack.Track) itemObject;
+            if (!TrackTypeConstant.CLICK.equalsIgnoreCase(item.getType())) {
+                continue;
+            }
+            Float x = item.getX();
+            Float y = item.getY();
+            if (x == null || y == null || !Float.isFinite(x) || !Float.isFinite(y)) {
+                return false;
+            }
+            if (x < 0F || y < 0F || x >= width || y >= height) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -310,68 +364,85 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
                                        AnyMap imageCaptchaValidData,
                                        Float tolerant,
                                        String type) {
-        String validStr = imageCaptchaValidData.getString(PERCENTAGE_KEY, null);
-        Object checkOrder = imageCaptchaValidData.getOrDefault(CLICK_IMAGE_CHECK_ORDER_KEY, true);
-        if (ObjectUtils.isEmpty(validStr)) {
+        if (imageCaptchaTrack == null || imageCaptchaValidData == null || tolerant == null) {
             return false;
         }
-        String[] splitArr = validStr.split(";");
-        List<ImageCaptchaTrack.Track> trackList = imageCaptchaTrack.getTrackList();
-        if (trackList.size() < splitArr.length) {
+        if (!isClickTrackValid(imageCaptchaTrack)) {
             return false;
         }
-        // 取出点击事件的轨迹数据
-        List<ImageCaptchaTrack.Track> clickTrackList = trackList
-                .stream()
-                .filter(t -> TrackTypeConstant.CLICK.equalsIgnoreCase(t.getType()))
-                .collect(Collectors.toList());
-        if (clickTrackList.size() != splitArr.length) {
-            return false;
-        }
-        StringBuilder sb = new StringBuilder();
-        List<Double> percentages = new ArrayList<>();
-        for (int i = 0; i < splitArr.length; i++) {
-            String posStr = splitArr[i];
-            String[] posArr = posStr.split(",");
-            float xPercentage = Float.parseFloat(posArr[0]);
-            float yPercentage = Float.parseFloat(posArr[1]);
-            float calcXPercentage = 0f;
-            float calcYPercentage = 0f;
-            if (Boolean.TRUE.equals(checkOrder)) {
-                ImageCaptchaTrack.Track track = clickTrackList.get(0);
-                calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
-                calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
-                if (!checkPercentage(calcXPercentage, xPercentage, tolerant)
-                        || !checkPercentage(calcYPercentage, yPercentage, tolerant)) {
+        try {
+            String validStr = imageCaptchaValidData.getString(PERCENTAGE_KEY, null);
+            Object checkOrder = imageCaptchaValidData.getOrDefault(CLICK_IMAGE_CHECK_ORDER_KEY, true);
+            if (ObjectUtils.isEmpty(validStr)) {
+                return false;
+            }
+            String[] splitArr = validStr.split(";");
+            List<ImageCaptchaTrack.Track> trackList = imageCaptchaTrack.getTrackList();
+            if (trackList.size() < splitArr.length) {
+                return false;
+            }
+            // 取出点击事件的轨迹数据
+            List<ImageCaptchaTrack.Track> clickTrackList = trackList
+                    .stream()
+                    .filter(t -> TrackTypeConstant.CLICK.equalsIgnoreCase(t.getType()))
+                    .collect(Collectors.toList());
+            if (clickTrackList.size() != splitArr.length) {
+                return false;
+            }
+            StringBuilder sb = new StringBuilder();
+            List<Double> percentages = new ArrayList<>();
+            for (int i = 0; i < splitArr.length; i++) {
+                String posStr = splitArr[i];
+                String[] posArr = posStr.split(",");
+                if (posArr.length != 2) {
                     return false;
                 }
-                clickTrackList.remove(0);
-            } else {
-                boolean flag = false;
-                for (int a = 0; a < clickTrackList.size(); a++) {
-                    ImageCaptchaTrack.Track track = clickTrackList.get(a);
+                float xPercentage = Float.parseFloat(posArr[0]);
+                float yPercentage = Float.parseFloat(posArr[1]);
+                if (!Float.isFinite(xPercentage) || !Float.isFinite(yPercentage)) {
+                    return false;
+                }
+                float calcXPercentage = 0f;
+                float calcYPercentage = 0f;
+                if (Boolean.TRUE.equals(checkOrder)) {
+                    ImageCaptchaTrack.Track track = clickTrackList.get(0);
                     calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
                     calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
-                    if (checkPercentage(calcXPercentage, xPercentage, tolerant)
-                            && checkPercentage(calcYPercentage, yPercentage, tolerant)) {
-                        // 验证命中
-                        clickTrackList.remove(a);
-                        flag = true;
-                        break;
+                    if (!checkPercentage(calcXPercentage, xPercentage, tolerant)
+                            || !checkPercentage(calcYPercentage, yPercentage, tolerant)) {
+                        return false;
+                    }
+                    clickTrackList.remove(0);
+                } else {
+                    boolean flag = false;
+                    for (int a = 0; a < clickTrackList.size(); a++) {
+                        ImageCaptchaTrack.Track track = clickTrackList.get(a);
+                        calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
+                        calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
+                        if (checkPercentage(calcXPercentage, xPercentage, tolerant)
+                                && checkPercentage(calcYPercentage, yPercentage, tolerant)) {
+                            // 验证命中
+                            clickTrackList.remove(a);
+                            flag = true;
+                            break;
+                        }
+                    }
+                    if (!flag) {
+                        return false;
                     }
                 }
-                if (!flag) {
-                    return false;
+                if (i > 0) {
+                    sb.append("|");
                 }
+                sb.append(calcXPercentage).append(",").append(calcYPercentage);
+                percentages.add((double) ((calcXPercentage - xPercentage) + (calcYPercentage - yPercentage)));
             }
-            if (i > 0) {
-                sb.append("|");
-            }
-            sb.append(calcXPercentage).append(",").append(calcYPercentage);
-            percentages.add((double) ((calcXPercentage - xPercentage) + (calcYPercentage - yPercentage)));
+            // 存储一下当前计算出来的值
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("点选验证码轨迹解析失败，按基础校验失败处理, type={}", type, e);
+            return false;
         }
-        // 存储一下当前计算出来的值
-        return true;
     }
 
     /**

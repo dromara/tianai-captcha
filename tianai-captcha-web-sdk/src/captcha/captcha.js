@@ -4,6 +4,7 @@ import Rotate from "./rotate/rotate";
 import Concat from "./concat/concat";
 import Disable from "./disable/disable";
 import WordImageClick from "./word_image_click/word_image_click";
+import IconClick from "./icon_click/icon_click";
 import {CaptchaConfig, wrapConfig, wrapStyle} from "./config/config";
 import {clearAllPreventDefault} from "./common/common";
 import Pow from "@/captcha/pow/pow";
@@ -34,6 +35,8 @@ function createCaptchaByType(type, tac) {
             return new Concat(box, styleConfig);
         case "WORD_IMAGE_CLICK":
             return new WordImageClick(box, styleConfig);
+        case "ICON_CLICK":
+            return new IconClick(box, styleConfig);
         case "DISABLED":
             return new Disable(box, styleConfig);
         case "POW":
