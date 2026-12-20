@@ -1,6 +1,7 @@
 package cloud.tianai.captcha.generator.impl;
 
 import cloud.tianai.captcha.common.constant.CommonConstant;
+import cloud.tianai.captcha.common.exception.ImageCaptchaException;
 import cloud.tianai.captcha.generator.AbstractImageCaptchaGenerator;
 import cloud.tianai.captcha.generator.common.model.dto.CaptchaExchange;
 import cloud.tianai.captcha.generator.common.model.dto.ClickImageCheckDefinition;
@@ -46,6 +47,9 @@ public abstract class AbstractClickImageCaptchaGenerator extends AbstractImageCa
         BufferedImage bgImage = getResourceImage(resourceImage);
 
         List<ResourceMap> imgTips = randomGetClickImgTips(param);
+        if (imgTips == null || imgTips.isEmpty()) {
+            throw new ImageCaptchaException("随机生成点击图片失败，可用点击图片为空");
+        }
         int allImages = imgTips.size();
         List<ClickImageCheckDefinition> clickImageCheckDefinitionList = new ArrayList<>(allImages);
         int avg = bgImage.getWidth() / allImages;
@@ -81,6 +85,11 @@ public abstract class AbstractClickImageCaptchaGenerator extends AbstractImageCa
                     for (int y = 0; y < yNum; y++) {
                         blocks.add(new Block(x * w + clickImgWidth / 2, clickImgWidth, y * h + clickImgHeight / 2, clickImgHeight));
                     }
+                }
+                if (blocks.size() < allImages) {
+                    throw new ImageCaptchaException("点选验证码可放置区域不足，背景图尺寸="
+                            + bgImage.getWidth() + "x" + bgImage.getHeight()
+                            + ", 可放置数量=" + blocks.size() + ", 请求数量=" + allImages);
                 }
             }
             Block block = blocks.remove(ThreadLocalRandom.current().nextInt(0, blocks.size()));

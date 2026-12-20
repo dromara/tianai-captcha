@@ -26,6 +26,7 @@
     - 旋转验证码（`ROTATE`）
     - 滑动还原验证码（`CONCAT`）
     - 文字点选验证码（`WORD_IMAGE_CLICK`）
+    - 图标点选验证码（`ICON_CLICK`，不内置默认素材，需自行注册背景与图标资源）
     - 工作量证明验证码（`POW`，v1.5.6 新增，无图片、前端自动求解）
     - 后面会陆续支持市面上更多好玩的验证码玩法... 敬请期待
 
@@ -52,11 +53,12 @@
 
    ```yaml
    captcha:
-     # 加载系统自带滑块/旋转等模板
+     # 加载系统自带滑块/旋转等模板（ICON_CLICK 不内置图片素材，需自行注册背景与图标资源）
      init-default-resource: true
      expire:
        default: 10000
        WORD_IMAGE_CLICK: 60000
+       ICON_CLICK: 60000
        POW: 60000
    ```
 
@@ -69,7 +71,7 @@
        @Autowired
        private ImageCaptchaApplication application;
 
-       /** 生成验证码，type 可选：SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / POW */
+       /** 生成验证码，type 可选：SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / ICON_CLICK / POW */
        @RequestMapping("/gen")
        public ApiResponse<ImageCaptchaVO> gen(@RequestParam(value = "type", required = false) String type) {
            if (type == null || type.isEmpty()) {
@@ -108,8 +110,9 @@
      expire:
        default: 10000
        WORD_IMAGE_CLICK: 60000
+       ICON_CLICK: 60000
        POW: 60000
-     # 是否加载系统自带模板，默认 false
+     # 是否加载系统自带模板，默认 false（不包含 ICON_CLICK 背景与图标素材）
      init-default-resource: true
      # 本地预生成缓存，默认 false
      local-cache-enabled: true
@@ -126,9 +129,13 @@
        keyPrefix: "captcha:secondary"
    ```
 
-5. 自定义背景图（推荐）
+5. 自定义背景图与图标点选资源（推荐）
 
-   使用系统模板时，背景图尺寸建议 **600x360**。`POW` 不需要背景图。
+   使用系统模板时，背景图尺寸建议 **600x360**。`POW` 不需要背景图。`ICON_CLICK` **不内置默认素材**，需要自行注册背景与图标：
+
+   - 背景图：资源类型 `ICON_CLICK`（默认 tag `default`，建议 600x360）
+   - 图标：资源类型 `ICON_CLICK_ICON`（常量 `StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON`，默认 tag `default`，每张建议 64x64 透明 PNG）
+   - 图标池数量至少为 `clickCount + interferenceCount`（默认 3 + 3 = 6），同一题目内图标不可重复；64x64 图标在 600x360 背景上最多可放置 18 个
 
    ```java
    @Configuration
@@ -144,6 +151,15 @@
                    new Resource("classpath", "bgimages/48.jpg", "default"));
            store.addResource(CaptchaTypeConstant.WORD_IMAGE_CLICK,
                    new Resource("classpath", "bgimages/c.jpg", "default"));
+           // 图标点选背景（资源类型 ICON_CLICK）
+           store.addResource(CaptchaTypeConstant.ICON_CLICK,
+                   new Resource("classpath", "bgimages/icon-bg.jpg", "default"));
+           // 图标点选图标（资源类型 ICON_CLICK_ICON，至少注册 clickCount + interferenceCount 个不同图标）
+           store.addResource(StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON,
+                   new Resource("classpath", "icons/star.png", "default"));
+           store.addResource(StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON,
+                   new Resource("classpath", "icons/heart.png", "default"));
+           // ... 继续注册其余图标（默认参数下至少共 6 个）
            return store;
        }
    }
@@ -171,11 +187,16 @@ ImageCaptchaApplication application = TACBuilder.builder()
         .addResource("WORD_IMAGE_CLICK", new Resource("classpath", "META-INF/cut-image/resource/1.jpg"))
         .addResource("ROTATE", new Resource("classpath", "META-INF/cut-image/resource/1.jpg"))
         .addResource("CONCAT", new Resource("classpath", "META-INF/cut-image/resource/1.jpg"))
+        // ICON_CLICK 需要自行注册背景与至少 clickCount + interferenceCount 个 64x64 透明 PNG 图标
+        .addResource(CaptchaTypeConstant.ICON_CLICK, new Resource("classpath", "bgimages/icon-bg.jpg"))
+        .addResource(StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON, new Resource("classpath", "icons/star.png"))
+        // ... 继续注册其余图标（默认参数下至少共 6 个）
         .expire("default", 10000L)
         .expire(CaptchaTypeConstant.WORD_IMAGE_CLICK, 60000L)
+        .expire(CaptchaTypeConstant.ICON_CLICK, 60000L)
         .build();
 
-// 支持 SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / POW
+// 支持 SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / ICON_CLICK / POW
 ApiResponse<ImageCaptchaVO> res = application.generateCaptcha(CaptchaTypeConstant.SLIDER);
 
 // id 与 ImageCaptchaTrack 均由前端回传（此处 track 仅为占位）
@@ -191,6 +212,8 @@ ApiResponse<?> valid = application.matching(res.getData().getId(), new MatchPara
 | 框架支持 | H5、Angular、React、Vue2、Vue3                               |
 
 请保证 **前端 SDK 与后端版本一致（1.5.6）**。
+
+Web SDK 会自动识别 `type: "ICON_CLICK"` 并复用图片点选界面与轨迹上报；提示标题与字号沿用 `image_click_title` / `image_click_title_size` 样式配置（或自定义 `i18n` 覆盖），无需新增样式键。
 
 ### 方式一：直接引入（更容易上手）
 
@@ -271,6 +294,20 @@ const style = {
   }
 };
 ```
+
+## 图标点选（ICON_CLICK）简介
+
+```java
+GenerateParam param = new GenerateParam();
+param.setType(CaptchaTypeConstant.ICON_CLICK);
+// 可选：默认 3 个目标图标、3 个干扰图标、容差 0.025（2.5%）
+param.addParam(ParamKeyEnum.CLICK_CHECK_CLICK_COUNT, 3);
+param.addParam(ParamKeyEnum.CLICK_INTERFERENCE_COUNT, 3);
+param.addParam(ParamKeyEnum.TOLERANT, 0.025f);
+application.generateCaptcha(param);
+```
+
+需要先在 `ResourceStore` 注册资源类型 `ICON_CLICK` 的背景图和资源类型 `ICON_CLICK_ICON` 的图标（见上文“自定义背景图与图标点选资源”）。生成器实例也可通过 `checkClickCount`、`interferenceCount`、`tolerant` 属性调整默认值；请求参数优先于实例默认值。前端使用 1.5.6+ SDK，生成接口返回 `type: "ICON_CLICK"` 即可自动渲染图标点选界面。
 
 ## 工作量证明（POW）简介
 

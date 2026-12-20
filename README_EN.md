@@ -26,6 +26,7 @@
     - Rotation (`ROTATE`)
     - Concat / swipe-to-restore (`CONCAT`)
     - Word image click (`WORD_IMAGE_CLICK`)
+    - Icon image click (`ICON_CLICK`; no bundled default assets, register your own background and icon resources)
     - Proof of Work (`POW`, added in v1.5.6 — no image, solved automatically in the browser)
     - More types coming soon...
 
@@ -52,11 +53,12 @@ Current version: **1.5.6**
 
    ```yaml
    captcha:
-     # Load built-in slider/rotate templates
+     # Load built-in slider/rotate templates (ICON_CLICK has no bundled images; register your own background and icons)
      init-default-resource: true
      expire:
        default: 10000
        WORD_IMAGE_CLICK: 60000
+       ICON_CLICK: 60000
        POW: 60000
    ```
 
@@ -69,7 +71,7 @@ Current version: **1.5.6**
        @Autowired
        private ImageCaptchaApplication application;
 
-       /** type: SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / POW */
+       /** type: SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / ICON_CLICK / POW */
        @RequestMapping("/gen")
        public ApiResponse<ImageCaptchaVO> gen(@RequestParam(value = "type", required = false) String type) {
            if (type == null || type.isEmpty()) {
@@ -108,8 +110,9 @@ Current version: **1.5.6**
      expire:
        default: 10000
        WORD_IMAGE_CLICK: 60000
+       ICON_CLICK: 60000
        POW: 60000
-     # Load built-in templates (default: false)
+     # Load built-in templates (default: false; does not include ICON_CLICK backgrounds or icons)
      init-default-resource: true
      # Local pre-generate cache (default: false)
      local-cache-enabled: true
@@ -126,9 +129,13 @@ Current version: **1.5.6**
        keyPrefix: "captcha:secondary"
    ```
 
-5. Custom background images (recommended)
+5. Custom background images and icon-click resources (recommended)
 
-   When using built-in templates, background size should be **600x360**. `POW` does not need backgrounds.
+   When using built-in templates, background size should be **600x360**. `POW` does not need backgrounds. `ICON_CLICK` **does not ship default assets**; register your own backgrounds and icons:
+
+   - Background: resource type `ICON_CLICK` (default tag `default`, 600x360 recommended)
+   - Icons: resource type `ICON_CLICK_ICON` (constant `StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON`, default tag `default`, one 64x64 transparent PNG per resource recommended)
+   - The icon pool must contain at least `clickCount + interferenceCount` icons (default 3 + 3 = 6), and icons within one challenge must be distinct; a 600x360 background fits at most 18 icons of 64x64 in the placement grid
 
    ```java
    @Configuration
@@ -144,6 +151,15 @@ Current version: **1.5.6**
                    new Resource("classpath", "bgimages/48.jpg", "default"));
            store.addResource(CaptchaTypeConstant.WORD_IMAGE_CLICK,
                    new Resource("classpath", "bgimages/c.jpg", "default"));
+           // Icon-click background (resource type ICON_CLICK)
+           store.addResource(CaptchaTypeConstant.ICON_CLICK,
+                   new Resource("classpath", "bgimages/icon-bg.jpg", "default"));
+           // Icon-click icons (resource type ICON_CLICK_ICON; register at least clickCount + interferenceCount distinct icons)
+           store.addResource(StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON,
+                   new Resource("classpath", "icons/star.png", "default"));
+           store.addResource(StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON,
+                   new Resource("classpath", "icons/heart.png", "default"));
+           // ... register the remaining icons (at least 6 in total with default parameters)
            return store;
        }
    }
@@ -171,11 +187,16 @@ ImageCaptchaApplication application = TACBuilder.builder()
         .addResource("WORD_IMAGE_CLICK", new Resource("classpath", "META-INF/cut-image/resource/1.jpg"))
         .addResource("ROTATE", new Resource("classpath", "META-INF/cut-image/resource/1.jpg"))
         .addResource("CONCAT", new Resource("classpath", "META-INF/cut-image/resource/1.jpg"))
+        // ICON_CLICK requires your own background and at least clickCount + interferenceCount 64x64 transparent PNG icons
+        .addResource(CaptchaTypeConstant.ICON_CLICK, new Resource("classpath", "bgimages/icon-bg.jpg"))
+        .addResource(StandardIconClickImageCaptchaGenerator.ICON_CLICK_ICON, new Resource("classpath", "icons/star.png"))
+        // ... register the remaining icons (at least 6 in total with default parameters)
         .expire("default", 10000L)
         .expire(CaptchaTypeConstant.WORD_IMAGE_CLICK, 60000L)
+        .expire(CaptchaTypeConstant.ICON_CLICK, 60000L)
         .build();
 
-// Supports SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / POW
+// Supports SLIDER / ROTATE / CONCAT / WORD_IMAGE_CLICK / ICON_CLICK / POW
 ApiResponse<ImageCaptchaVO> res = application.generateCaptcha(CaptchaTypeConstant.SLIDER);
 
 // Both id and ImageCaptchaTrack come from the frontend (track is a placeholder here)
@@ -191,6 +212,8 @@ ApiResponse<?> valid = application.matching(res.getData().getId(), new MatchPara
 | Frameworks | H5, Angular, React, Vue2, Vue3 |
 
 Keep the **frontend SDK version aligned with the backend (1.5.6)**.
+
+The Web SDK automatically recognizes `type: "ICON_CLICK"` and reuses the image-click UI and track submission. The prompt title and font size reuse `image_click_title` / `image_click_title_size` (or custom `i18n` overrides), so no new style keys are required.
 
 ### Option 1: Direct include (easiest to start)
 
@@ -271,6 +294,20 @@ const style = {
   }
 };
 ```
+
+## Icon Image Click (ICON_CLICK)
+
+```java
+GenerateParam param = new GenerateParam();
+param.setType(CaptchaTypeConstant.ICON_CLICK);
+// Optional: defaults are 3 targets, 3 interference icons, tolerance 0.025 (2.5%)
+param.addParam(ParamKeyEnum.CLICK_CHECK_CLICK_COUNT, 3);
+param.addParam(ParamKeyEnum.CLICK_INTERFERENCE_COUNT, 3);
+param.addParam(ParamKeyEnum.TOLERANT, 0.025f);
+application.generateCaptcha(param);
+```
+
+Register backgrounds with resource type `ICON_CLICK` and icons with resource type `ICON_CLICK_ICON` in `ResourceStore` first (see "Custom background images and icon-click resources" above). The generator instance also supports `checkClickCount`, `interferenceCount`, and `tolerant` properties as defaults; request parameters override instance defaults. With frontend SDK 1.5.6+, returning `type: "ICON_CLICK"` renders the icon-click UI automatically.
 
 ## Proof of Work (POW)
 
