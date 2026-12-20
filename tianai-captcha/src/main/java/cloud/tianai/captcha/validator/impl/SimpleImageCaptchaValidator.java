@@ -370,79 +370,68 @@ public class SimpleImageCaptchaValidator implements ImageCaptchaValidator, Slide
         if (!isClickTrackValid(imageCaptchaTrack)) {
             return false;
         }
-        try {
-            String validStr = imageCaptchaValidData.getString(PERCENTAGE_KEY, null);
-            Object checkOrder = imageCaptchaValidData.getOrDefault(CLICK_IMAGE_CHECK_ORDER_KEY, true);
-            if (ObjectUtils.isEmpty(validStr)) {
-                return false;
-            }
-            String[] splitArr = validStr.split(";");
-            List<ImageCaptchaTrack.Track> trackList = imageCaptchaTrack.getTrackList();
-            if (trackList.size() < splitArr.length) {
-                return false;
-            }
-            // 取出点击事件的轨迹数据
-            List<ImageCaptchaTrack.Track> clickTrackList = trackList
-                    .stream()
-                    .filter(t -> TrackTypeConstant.CLICK.equalsIgnoreCase(t.getType()))
-                    .collect(Collectors.toList());
-            if (clickTrackList.size() != splitArr.length) {
-                return false;
-            }
-            StringBuilder sb = new StringBuilder();
-            List<Double> percentages = new ArrayList<>();
-            for (int i = 0; i < splitArr.length; i++) {
-                String posStr = splitArr[i];
-                String[] posArr = posStr.split(",");
-                if (posArr.length != 2) {
-                    return false;
-                }
-                float xPercentage = Float.parseFloat(posArr[0]);
-                float yPercentage = Float.parseFloat(posArr[1]);
-                if (!Float.isFinite(xPercentage) || !Float.isFinite(yPercentage)) {
-                    return false;
-                }
-                float calcXPercentage = 0f;
-                float calcYPercentage = 0f;
-                if (Boolean.TRUE.equals(checkOrder)) {
-                    ImageCaptchaTrack.Track track = clickTrackList.get(0);
-                    calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
-                    calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
-                    if (!checkPercentage(calcXPercentage, xPercentage, tolerant)
-                            || !checkPercentage(calcYPercentage, yPercentage, tolerant)) {
-                        return false;
-                    }
-                    clickTrackList.remove(0);
-                } else {
-                    boolean flag = false;
-                    for (int a = 0; a < clickTrackList.size(); a++) {
-                        ImageCaptchaTrack.Track track = clickTrackList.get(a);
-                        calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
-                        calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
-                        if (checkPercentage(calcXPercentage, xPercentage, tolerant)
-                                && checkPercentage(calcYPercentage, yPercentage, tolerant)) {
-                            // 验证命中
-                            clickTrackList.remove(a);
-                            flag = true;
-                            break;
-                        }
-                    }
-                    if (!flag) {
-                        return false;
-                    }
-                }
-                if (i > 0) {
-                    sb.append("|");
-                }
-                sb.append(calcXPercentage).append(",").append(calcYPercentage);
-                percentages.add((double) ((calcXPercentage - xPercentage) + (calcYPercentage - yPercentage)));
-            }
-            // 存储一下当前计算出来的值
-            return true;
-        } catch (RuntimeException e) {
-            log.warn("点选验证码轨迹解析失败，按基础校验失败处理, type={}", type, e);
+        String validStr = imageCaptchaValidData.getString(PERCENTAGE_KEY, null);
+        Object checkOrder = imageCaptchaValidData.getOrDefault(CLICK_IMAGE_CHECK_ORDER_KEY, true);
+        if (ObjectUtils.isEmpty(validStr)) {
             return false;
         }
+        String[] splitArr = validStr.split(";");
+        List<ImageCaptchaTrack.Track> trackList = imageCaptchaTrack.getTrackList();
+        if (trackList.size() < splitArr.length) {
+            return false;
+        }
+        // 取出点击事件的轨迹数据
+        List<ImageCaptchaTrack.Track> clickTrackList = trackList
+                .stream()
+                .filter(t -> TrackTypeConstant.CLICK.equalsIgnoreCase(t.getType()))
+                .collect(Collectors.toList());
+        if (clickTrackList.size() != splitArr.length) {
+            return false;
+        }
+        StringBuilder sb = new StringBuilder();
+        List<Double> percentages = new ArrayList<>();
+        for (int i = 0; i < splitArr.length; i++) {
+            String posStr = splitArr[i];
+            String[] posArr = posStr.split(",");
+            float xPercentage = Float.parseFloat(posArr[0]);
+            float yPercentage = Float.parseFloat(posArr[1]);
+            float calcXPercentage = 0f;
+            float calcYPercentage = 0f;
+            if (Boolean.TRUE.equals(checkOrder)) {
+                ImageCaptchaTrack.Track track = clickTrackList.get(0);
+                calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
+                calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
+                if (!checkPercentage(calcXPercentage, xPercentage, tolerant)
+                        || !checkPercentage(calcYPercentage, yPercentage, tolerant)) {
+                    return false;
+                }
+                clickTrackList.remove(0);
+            } else {
+                boolean flag = false;
+                for (int a = 0; a < clickTrackList.size(); a++) {
+                    ImageCaptchaTrack.Track track = clickTrackList.get(a);
+                    calcXPercentage = calcPercentage(track.getX(), imageCaptchaTrack.getBgImageWidth());
+                    calcYPercentage = calcPercentage(track.getY(), imageCaptchaTrack.getBgImageHeight());
+                    if (checkPercentage(calcXPercentage, xPercentage, tolerant)
+                            && checkPercentage(calcYPercentage, yPercentage, tolerant)) {
+                        // 验证命中
+                        clickTrackList.remove(a);
+                        flag = true;
+                        break;
+                    }
+                }
+                if (!flag) {
+                    return false;
+                }
+            }
+            if (i > 0) {
+                sb.append("|");
+            }
+            sb.append(calcXPercentage).append(",").append(calcYPercentage);
+            percentages.add((double) ((calcXPercentage - xPercentage) + (calcYPercentage - yPercentage)));
+        }
+        // 存储一下当前计算出来的值
+        return true;
     }
 
     /**
